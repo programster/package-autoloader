@@ -1,8 +1,8 @@
 {
     "name": "programster/autoloader",
     "type": "library",
-    "description": "An package to make it easy to autoload code.",
-    "keywords": ["autoloader"],
+    "description": "A package to make it easy to autoload code from a list of folders, by class name.",
+    "keywords": ["autoloader", "autoload", "spl_autoload_register"],
     "homepage": "https://github.com/programster/package-autoloader",
     "license": "MIT",
     "authors": [
@@ -11,20 +11,24 @@
             "email": "stuart.page@irap.org"
         },
         {
-            "name": "Samrat Rai",
-            "email": "samrat.rai@irap.org"
-        },
-        {
             "name": "Stuart Page",
             "email": "sdpagent@gmail.com"
         }
     ],
     "require": {
-        "php": ">=5.3"
+        "php": "^8.2"
+    },
+    "require-dev" : {
+        "phpstan/phpstan": "^2.3"
     },
     "autoload": {
         "psr-4": {
-            "iRAP\\Autoloader\\": ""
+            "Programster\\Autoloader\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Programster\\Autoloader\\Testing\\": "testing/"
         }
     }
 }
