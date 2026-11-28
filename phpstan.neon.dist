@@ -17,3 +17,8 @@ parameters:
             identifier: encapsedStringPart.nonString
             path: testing/main.php
             count: 1
+        # This test deliberately passes a folder that isn't a string, to check that it's rejected when the code runs.
+        -
+            identifier: argument.type
+            path: testing/tests/AutoloaderTest.php
+            count: 1

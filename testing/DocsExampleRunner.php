@@ -11,6 +11,10 @@
  *
  * - $smoke is a SmokeTest, as in a test file, for the examples of writing a test. If any of its tests fail, so does
  *   the document.
+ *
+ * - the script runs from a temporary folder of its own, in which every folder the examples refer to as
+ *   __DIR__ . '/name' is created first, as the autoloader refuses folders that don't exist, and they would in a real
+ *   project.
  */
 
 namespace Programster\Autoloader\Testing;
@@ -50,19 +54,25 @@ final readonly class DocsExampleRunner
     public function run(string $documentPath): void
     {
         $script = $this->buildScript($this->getPhpBlocks($documentPath));
-        $scriptPath = tempnam(sys_get_temp_dir(), 'autoloader-docs-');
+        $workingFolder = sys_get_temp_dir() . '/autoloader-docs-' . bin2hex(random_bytes(8));
+        mkdir($workingFolder);
+        preg_match_all("#__DIR__ \\. '/([A-Za-z0-9_./-]+)'#", $script, $folderMatches);
 
-        if ($scriptPath === false)
+        foreach ($folderMatches[1] as $folder)
         {
-            throw new \Exception("Couldn't create a temporary file for the examples in {$documentPath}.");
+            if (!is_dir("{$workingFolder}/{$folder}"))
+            {
+                mkdir("{$workingFolder}/{$folder}", 0777, true);
+            }
         }
 
+        $scriptPath = "{$workingFolder}/example.php";
         file_put_contents($scriptPath, $script);
         $command = escapeshellarg(PHP_BINARY) . ' -d zend.assertions=1 -d assert.exception=1 '
             . escapeshellarg($scriptPath) . ' 2>&1';
 
         exec($command, $outputLines, $exitCode);
-        unlink($scriptPath);
+        self::removeTree($workingFolder);
 
         if ($exitCode !== 0)
         {
@@ -148,7 +158,7 @@ final readonly class DocsExampleRunner
 
             $code = "\$threw = false;\ntry\n{\n{$code}\n}\ncatch (\\Throwable \$e)\n{\n"
                 . "    \$expected = class_exists({$exception}) ? {$exception} "
-                . ": 'Programster\\\\Autoloader\\\\' . {$exception};\n"
+                . ": 'Programster\\\\Autoloader\\\\Exceptions\\\\' . {$exception};\n"
                 . "    if (!(\$e instanceof \$expected)) { throw \$e; }\n"
                 . "    \$threw = true;\n}\n"
                 . "if (!\$threw) { throw new \\Exception('Expected ' . {$exception} . ' to be thrown.'); }";
@@ -188,5 +198,31 @@ final readonly class DocsExampleRunner
 
         sort($uses);
         return $uses;
+    }
+
+
+    /**
+     * Delete a file, or a folder and everything in it.
+     * @param string $path - the file or folder.
+     * @return void
+     */
+    private static function removeTree(string $path): void
+    {
+        if (is_dir($path) && !is_link($path))
+        {
+            foreach (scandir($path) ?: [] as $entry)
+            {
+                if ($entry !== '.' && $entry !== '..')
+                {
+                    self::removeTree("{$path}/{$entry}");
+                }
+            }
+
+            rmdir($path);
+        }
+        else
+        {
+            unlink($path);
+        }
     }
 }

@@ -33,17 +33,20 @@ vendor/bin/phpstan
 ```
 
 It runs at the highest level, 10, set in `phpstan.neon.dist`. The only errors it ignores are in the test runner, whose
-one-line accessor can't say its array holds strings.
+one-line accessor can't say its array holds strings, and the test that deliberately passes a folder that isn't a
+string, to check that it's rejected.
 
 ## The documentation's examples
 `testing/tests/DocsTest.php` runs the PHP examples in the README and every page in `docs/`, so the documentation can't
 drift from what the code does. Each document's examples run in order, as one script, in a separate PHP process, with a
 `use` statement for every class in the package added. An example whose first line is `// Throws SomeException` must
-throw that exception. See `testing/DocsExampleRunner.php`.
+throw that exception. Each runs from a temporary folder, in which every folder an example refers to as
+`__DIR__ . '/name'` is created first, as the autoloader refuses folders that don't exist. See
+`testing/DocsExampleRunner.php`.
 
 ## Adding a test
 The tests are in `testing/tests/AutoloaderTest.php`. Each one writes the class files it needs into temporary folders of
-its own, and unregisters its autoloader when it ends, so it can't affect the others. A test is a named callback:
+its own, and calls its autoloader's `unregister()` when it ends, so it can't affect the others. A test is a named callback:
 
 ```php
 use Programster\Autoloader\Autoloader;

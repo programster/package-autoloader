@@ -4,96 +4,63 @@
  * This class automatically includes classes based on the name of the class.
  * It alleviates the need of having a require_once() statement every time you want to
  * include a certain class.
- *
- * WARNING: Autoloading is not available if using PHP in CLI INTERACTIVE mode, however using on CLI
- * scripts is fine.
  */
 namespace Programster\Autoloader;
 
 use Closure;
-use Exception;
+use Programster\Autoloader\Exceptions\ClassInSeveralFoldersException;
+use Programster\Autoloader\Exceptions\ClassNotDeclaredException;
+use Programster\Autoloader\Exceptions\InvalidConversionResultException;
+use Programster\Autoloader\Exceptions\InvalidFolderException;
 
-class Autoloader
+final readonly class Autoloader
 {
-    /** @var string[] */
-    private array $m_classDirs;
+    /** @var string[] - the absolute paths of the folders to look in, with any symlinks resolved. */
+    private array $m_folders;
     private Closure $m_conversionFunction;
+    # The callback registered with spl_autoload_register(), kept so that unregister() can remove the same one.
+    private Closure $m_loader;
 
 
     /**
      * Create the autoloader, and register it with spl_autoload_register(), so it's used straight away.
      *
-     * @param string[] $classDirs - all the folder paths to look in for classes.
+     * @param string[] $folders - the paths of the folders to look in for classes. Each must exist, and be listed only
+     * once. A relative path is resolved against the current working directory now, rather than when a class is
+     * loaded, so changing directory later doesn't change where it looks.
      *
-     * @param Closure|null $conversionFunction - (optional) provide an anonymous function to convert a given class
-     * name to the filename that it can be loaded from. If not provided then the class name followed by ".php" is
-     * assumed (see convertClassNameToFileName()).
+     * @param Closure|null $conversionFunction - (optional) an anonymous function that's given a class's name, and
+     * returns the name of the file to load it from, relative to the folders. If not provided, the class name followed
+     * by ".php" is used (see convertClassNameToFileName()).
      *
-     * @return void
+     * @throws InvalidFolderException - if no folders are given, or one isn't a string, doesn't exist, isn't a folder,
+     * or is the same folder as another in the list.
      */
-    public function __construct(array $classDirs, Closure|null $conversionFunction = null)
+    public function __construct(array $folders, Closure|null $conversionFunction = null)
     {
-        $this->m_classDirs = $classDirs;
+        $this->m_folders = self::resolveFolders($folders);
 
-        # If a conversion function has not been specified, then use our own default.
         if ($conversionFunction === null)
         {
-            $conversionFunction = function (string $className): string {
-                return Autoloader::convertClassNameToFileName($className);
-            };
+            $this->m_conversionFunction = Autoloader::convertClassNameToFileName(...);
+        }
+        else
+        {
+            $this->m_conversionFunction = $conversionFunction;
         }
 
-        $this->m_conversionFunction = $conversionFunction;
-
-        // Specify extensions that may be loaded
-        spl_autoload_extensions('.php, .class.php');
-        spl_autoload_register([$this, 'loaderCallback']);
+        $this->m_loader = $this->loadClass(...);
+        spl_autoload_register($this->m_loader);
     }
 
 
     /**
-     * Callback function that is passed to the spl_autoload_register. This function is run whenever
-     * php is trying to find a class to load. This needs to be public for the spl_auto_loader
-     * but is not meant to be called from the outside by the programmers.
-     *
-     * @param string $className - the name of the class that we are trying to automatically load.
-     *
+     * Stop this autoloader from being used to load classes. Classes it has already loaded stay loaded.
      * @return void
-     *
-     * @throws Exception - if the conversion function doesn't return a string.
-     * @throws Exception - if we found two possible places where the class can be loaded.
      */
-    public function loaderCallback(string $className) : void
+    public function unregister(): void
     {
-        $found = false;
-        $filename = ($this->m_conversionFunction)($className);
-
-        if (!is_string($filename))
-        {
-            $type = get_debug_type($filename);
-            throw new Exception("The conversion function must return a string, but returned {$type} for {$className}.");
-        }
-
-        foreach ($this->m_classDirs as $potentialFolder)
-        {
-            $absoluteFilePath = $potentialFolder . "/" . $filename;
-
-            if (file_exists($absoluteFilePath))
-            {
-                # Check that we haven't already managed to find a match, in which case throw an error
-                if ($found)
-                {
-                    $errorMessage = 'Auto loader found two classes with the same name. ' .
-                                    'Please manually specify, rather than rely on auto loader';
-                    throw new Exception($errorMessage);
-                }
-
-                require_once($absoluteFilePath);
-                $found = true;
-
-                # do NOT break here as we want to check for and prevent potential 'class collisions'
-            }
-        }
+        spl_autoload_unregister($this->m_loader);
     }
 
 
@@ -102,8 +69,138 @@ class Autoloader
      * @param string $className - the specified class that we are going to convert to a filename.
      * @return string - the name of the file that the class should be defined in.
      */
-    public static function convertClassNameToFileName(string $className) : string
+    public static function convertClassNameToFileName(string $className): string
     {
         return "{$className}.php";
+    }
+
+
+    /**
+     * Resolve the folders to absolute paths, checking that each is a folder that exists, and is only listed once.
+     *
+     * @param array<mixed> $folders - the folders the autoloader was given.
+     *
+     * @return string[] - the folders' absolute paths, with any symlinks resolved.
+     *
+     * @throws InvalidFolderException - if there are no folders, or one isn't a string, doesn't exist, isn't a
+     * folder, or is the same folder as another in the list.
+     */
+    private static function resolveFolders(array $folders): array
+    {
+        if (count($folders) === 0)
+        {
+            throw new InvalidFolderException("The autoloader was given no folders to look in for classes.");
+        }
+
+        # The path each folder was given as, by its resolved path, to say which two clash.
+        $givenPathsByResolvedPath = [];
+
+        foreach ($folders as $folder)
+        {
+            if (!is_string($folder))
+            {
+                $type = get_debug_type($folder);
+                throw new InvalidFolderException("Each folder must be a string path, but one is {$type}.");
+            }
+
+            $resolvedPath = realpath($folder);
+
+            if ($resolvedPath === false)
+            {
+                throw new InvalidFolderException("The folder {$folder} doesn't exist.");
+            }
+
+            if (!is_dir($resolvedPath))
+            {
+                throw new InvalidFolderException("{$folder} isn't a folder.");
+            }
+
+            if (isset($givenPathsByResolvedPath[$resolvedPath]))
+            {
+                $firstPath = $givenPathsByResolvedPath[$resolvedPath];
+
+                throw new InvalidFolderException(
+                    "{$folder} is the same folder as {$firstPath}, which is already in the list, so every class in it "
+                    . "would be found twice. Remove one of them."
+                );
+            }
+
+            $givenPathsByResolvedPath[$resolvedPath] = $folder;
+        }
+
+        return array_map('strval', array_keys($givenPathsByResolvedPath));
+    }
+
+
+    /**
+     * Load a class, if its file is in one of the folders. This is the callback registered with
+     * spl_autoload_register(), which PHP calls whenever a class is used that hasn't been loaded yet.
+     *
+     * @param string $className - the name of the class to load.
+     *
+     * @return void
+     *
+     * @throws InvalidConversionResultException - if the conversion function doesn't return a string.
+     * @throws ClassInSeveralFoldersException - if the class's file is in more than one of the folders.
+     * @throws ClassNotDeclaredException - if the class's file is loaded, but doesn't declare it.
+     */
+    private function loadClass(string $className): void
+    {
+        $filename = ($this->m_conversionFunction)($className);
+
+        if (!is_string($filename))
+        {
+            $type = get_debug_type($filename);
+
+            throw new InvalidConversionResultException(
+                "The conversion function must return a string, but returned {$type} for {$className}."
+            );
+        }
+
+        # Every folder is checked, even once the file has been found, so a class in two of them is refused, rather
+        # than loading whichever happens to be listed first.
+        $matchingPaths = [];
+
+        foreach ($this->m_folders as $folder)
+        {
+            $path = "{$folder}/{$filename}";
+
+            if (is_file($path))
+            {
+                $matchingPaths[] = $path;
+            }
+        }
+
+        if (count($matchingPaths) > 1)
+        {
+            $paths = implode(' and ', $matchingPaths);
+
+            throw new ClassInSeveralFoldersException(
+                "The file for the class {$className} is in more than one folder ({$paths}), so it can't tell which "
+                . "to load. Rename one of the classes, or remove one of the folders from the list."
+            );
+        }
+
+        if (count($matchingPaths) === 1)
+        {
+            require_once($matchingPaths[0]);
+
+            # Without this, a file that declares the wrong class (e.g. a typo in its name, or a class renamed without
+            # its file) would only give PHP's "class not found", which doesn't say the file was found and loaded.
+            $isDeclared = (
+                   class_exists($className, false)
+                || interface_exists($className, false)
+                || trait_exists($className, false)
+                || enum_exists($className, false)
+            );
+
+            if (!$isDeclared)
+            {
+                throw new ClassNotDeclaredException(
+                    "{$matchingPaths[0]} was loaded for the class {$className}, but doesn't declare it. Check the "
+                    . "name of the class in the file matches the file's name."
+                );
+            }
+        }
     }
 }
