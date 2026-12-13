@@ -1,6 +1,6 @@
 # Upgrading
 
-## 2.0.0 (unreleased)
+## 2.0.0
 - **Requires PHP 8.2 or later**, as PHP 8.1 has reached the end of its life. PHP 8.2 to 8.6 are supported, and tested.
 
 - **The folders are checked when the autoloader is created.** It throws an `InvalidFolderException` if it's given no
